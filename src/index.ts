@@ -130,6 +130,16 @@ export default defineSingleProviderPluginEntry({
       }),
     },
 
+    // Resolve API key from env or config
+    resolveConfigApiKey: (ctx) => {
+      return ctx.env.OPENROUTER_API_KEY ?? null;
+    },
+
+    // Pass through the API key as-is (no exchange needed)
+    prepareRuntimeAuth: async (ctx) => {
+      return { apiKey: ctx.apiKey };
+    },
+
     // Accept any model ID starting with "psi-router/"
     resolveDynamicModel: (ctx) => {
       const modelId = ctx.modelId.replace(/^psi-router\//, "");
@@ -140,8 +150,23 @@ export default defineSingleProviderPluginEntry({
     wrapStreamFn: (ctx) => {
       if (!ctx.streamFn) return undefined;
       const inner = ctx.streamFn;
-      const apiKey = (ctx as unknown as { apiKey?: string }).apiKey;
-      if (!apiKey) return inner;
+      // Resolve API key: try extraParams, env var, or read from agent auth profile
+      let apiKey = (ctx.extraParams as Record<string, unknown> | undefined)?.apiKey as string | undefined;
+      if (!apiKey) apiKey = process.env.OPENROUTER_API_KEY;
+      if (!apiKey && ctx.agentDir) {
+        try {
+          const fs = require("fs");
+          const path = require("path");
+          const authFile = path.join(ctx.agentDir, "auth-profiles.json");
+          const authData = JSON.parse(fs.readFileSync(authFile, "utf-8"));
+          const profile = authData?.profiles?.["psi-router:default"] ?? authData?.profiles?.["openrouter:default"];
+          apiKey = profile?.token ?? profile?.apiKey;
+        } catch { /* ignore */ }
+      }
+      if (!apiKey) {
+        console.error("[psi-router] No API key found — falling back to inner stream");
+        return inner;
+      }
 
       const requestedProfile = (ctx.model?.id as Profile) ?? "auto";
 
