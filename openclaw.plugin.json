@@ -44,6 +44,11 @@
         "items": { "type": "string" },
         "default": ["Anthropic", "Google", "Amazon Bedrock"],
         "description": "OpenRouter provider preference order"
+      },
+      "showModelTag": {
+        "type": "boolean",
+        "default": true,
+        "description": "Show model tag (tier + model name) at the end of each response"
       }
     }
   }

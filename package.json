@@ -1,6 +1,6 @@
 {
   "name": "@psifactory/openclaw-psi-router",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Smart LLM routing proxy for OpenClaw — 5-tier classification routes requests to the cheapest capable model via OpenRouter",
   "type": "module",
   "main": "./dist/index.js",

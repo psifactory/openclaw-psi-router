@@ -86,7 +86,7 @@ function buildRouterModel(modelId: string): ProviderRuntimeModel {
     provider: "psi-router",
     api: "anthropic-messages",
     baseUrl: OPENROUTER_BASE_URL,
-    reasoning: true,
+    reasoning: false,
     input: ["text", "image"],
     cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     contextWindow: 200_000,
@@ -121,7 +121,7 @@ export default defineSingleProviderPluginEntry({
         models: PROFILE_MODELS.map((profile) => ({
           id: profile,
           name: `psi-router (${profile})`,
-          reasoning: true,
+          reasoning: false,
           input: ["text", "image"],
           cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
           contextWindow: 200_000,
@@ -189,8 +189,13 @@ export default defineSingleProviderPluginEntry({
           );
 
           // Attach tag modifier to final result — mutates the message in-place
+          // Respect showModelTag config (default: true)
           const resolvedStream = await stream;
-          attachTagToStream(resolvedStream, decisionShortName, decisionTier);
+          const pluginConfig = (ctx as unknown as { config?: Record<string, unknown> }).config;
+          const showTag = pluginConfig?.showModelTag !== false;
+          if (showTag) {
+            attachTagToStream(resolvedStream, decisionShortName, decisionTier);
+          }
           return resolvedStream;
         } catch (err) {
           console.error(`[psi-router] Routing failed: ${(err as Error).message}`);
