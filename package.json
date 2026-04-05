@@ -1,0 +1,52 @@
+{
+  "name": "@psifactory/openclaw-psi-router",
+  "version": "0.1.0",
+  "description": "Smart LLM routing proxy for OpenClaw — 5-tier classification routes requests to the cheapest capable model via OpenRouter",
+  "type": "module",
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "llm",
+    "routing",
+    "openrouter",
+    "cost-optimization",
+    "claude",
+    "gpt",
+    "gemini"
+  ],
+  "author": "psifactory",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/psifactory/openclaw-psi-router.git"
+  },
+  "openclaw": {
+    "extensions": ["./dist/index.js"],
+    "providers": ["psi-router"],
+    "compat": {
+      "pluginApi": ">=2026.3.24-beta.2",
+      "minGatewayVersion": "2026.3.24-beta.2"
+    },
+    "build": {
+      "openclawVersion": "2026.4.2",
+      "pluginSdkVersion": "2026.4.2"
+    }
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.3.24-beta.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

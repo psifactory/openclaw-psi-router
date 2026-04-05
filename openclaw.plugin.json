@@ -1,0 +1,50 @@
+{
+  "id": "psi-router",
+  "name": "psi-router",
+  "description": "Smart LLM routing — 5-tier classification routes each request to the cheapest capable model via OpenRouter. Saves 40-60% on LLM costs.",
+  "providers": ["psi-router"],
+  "providerAuthEnvVars": {
+    "psi-router": ["OPENROUTER_API_KEY"]
+  },
+  "providerAuthChoices": [
+    {
+      "provider": "psi-router",
+      "method": "api-key",
+      "choiceId": "psi-router-openrouter-key",
+      "choiceLabel": "OpenRouter API key (for psi-router)",
+      "groupId": "psi-router",
+      "groupLabel": "psi-router",
+      "cliFlag": "--openrouter-api-key",
+      "cliOption": "--openrouter-api-key <key>",
+      "cliDescription": "OpenRouter API key used by psi-router for smart routing"
+    }
+  ],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "profile": {
+        "type": "string",
+        "enum": ["eco", "auto", "premium"],
+        "default": "auto",
+        "description": "Routing profile: eco=cheap, auto=balanced, premium=quality"
+      },
+      "classifierModel": {
+        "type": "string",
+        "default": "google/gemini-2.5-flash",
+        "description": "LLM model used for classification (should be fast and cheap)"
+      },
+      "enableResearchTier": {
+        "type": "boolean",
+        "default": true,
+        "description": "Route research queries to Perplexity Sonar Pro"
+      },
+      "providerOrder": {
+        "type": "array",
+        "items": { "type": "string" },
+        "default": ["Anthropic", "Google", "Amazon Bedrock"],
+        "description": "OpenRouter provider preference order"
+      }
+    }
+  }
+}

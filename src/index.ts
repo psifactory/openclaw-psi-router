@@ -1,0 +1,144 @@
+/**
+ * psi-router — OpenClaw Provider Plugin
+ *
+ * Smart LLM routing via OpenRouter with 5-tier classification.
+ * Routes each request to the cheapest capable model.
+ *
+ * Usage:
+ *   openclaw plugins install @psifactory/openclaw-psi-router
+ *   openclaw onboard --openrouter-api-key <your-key>
+ *
+ * Then set agent model to: psi-router/auto (or eco/premium)
+ */
+
+import { defineSingleProviderPluginEntry } from "openclaw/plugin-sdk/provider-entry";
+import type { ProviderRuntimeModel } from "openclaw/plugin-sdk/plugin-entry";
+import { routeRequest, estimateSavings } from "./router.js";
+import { TIER_CONFIG } from "./tiers.js";
+
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+
+/** Supported routing profiles exposed as model IDs. */
+const PROFILE_MODELS = ["auto", "eco", "premium"] as const;
+type Profile = (typeof PROFILE_MODELS)[number];
+
+/** Get friendly model name for logging. */
+function getModelShortName(model: string): string {
+  const map: Record<string, string> = {
+    "anthropic/claude-opus-4-6": "opus4.6",
+    "anthropic/claude-sonnet-4-6": "sonnet4.6",
+    "google/gemini-2.5-pro": "gemini-pro",
+    "google/gemini-2.5-flash": "gemini-flash",
+    "openai/gpt-5.3": "gpt5.3",
+    "perplexity/sonar-pro": "sonar-pro",
+  };
+  return map[model] ?? model.split("/").pop() ?? model;
+}
+
+/** Build a synthetic model entry for the psi-router "virtual" models. */
+function buildRouterModel(modelId: string): ProviderRuntimeModel {
+  return {
+    id: modelId,
+    name: `psi-router (${modelId})`,
+    provider: "psi-router",
+    api: "anthropic-messages",
+    baseUrl: OPENROUTER_BASE_URL,
+    reasoning: true,
+    input: ["text", "image"],
+    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    contextWindow: 200_000,
+    maxTokens: 32_768,
+  } as unknown as ProviderRuntimeModel;
+}
+
+export default defineSingleProviderPluginEntry({
+  id: "psi-router",
+  name: "psi-router",
+  description:
+    "Smart LLM routing via OpenRouter — 5-tier classification (SIMPLE/MEDIUM/COMPLEX/REASONING/RESEARCH) saves 40-60% on LLM costs",
+  provider: {
+    label: "psi-router",
+    docsPath: "/providers/psi-router",
+    auth: [
+      {
+        methodId: "api-key",
+        label: "OpenRouter API key",
+        hint: "Get your key at https://openrouter.ai/keys",
+        optionKey: "openrouterApiKey",
+        flagName: "--openrouter-api-key",
+        envVar: "OPENROUTER_API_KEY",
+        promptMessage: "Enter your OpenRouter API key (used by psi-router)",
+        defaultModel: "psi-router/auto",
+      },
+    ],
+    catalog: {
+      buildProvider: () => ({
+        api: "anthropic-messages",
+        baseUrl: OPENROUTER_BASE_URL,
+        models: PROFILE_MODELS.map((profile) => ({
+          id: profile,
+          name: `psi-router (${profile})`,
+          reasoning: true,
+          input: ["text", "image"],
+          cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+          contextWindow: 200_000,
+          maxTokens: 32_768,
+        })),
+      }),
+    },
+
+    // Accept any model ID starting with "psi-router/"
+    resolveDynamicModel: (ctx) => {
+      const modelId = ctx.modelId.replace(/^psi-router\//, "");
+      return buildRouterModel(modelId);
+    },
+
+    // Intercept the stream call: classify + route to optimal model
+    wrapStreamFn: (ctx) => {
+      if (!ctx.streamFn) return undefined;
+      const inner = ctx.streamFn;
+      const apiKey = (ctx as unknown as { apiKey?: string }).apiKey;
+      if (!apiKey) return inner;
+
+      const requestedProfile = (ctx.model?.id as Profile) ?? "auto";
+
+      return async (model: unknown, context: unknown, options?: unknown) => {
+        try {
+          // Extract messages from context
+          const ctxObj = context as { messages?: Array<{ role: string; content: unknown }>; tools?: unknown[] };
+          const messages = ctxObj.messages ?? [];
+          const hasTools = Array.isArray(ctxObj.tools) && ctxObj.tools.length > 0;
+
+          // Route to optimal model
+          const decision = await routeRequest(messages, {
+            apiKey,
+            classifierModel: "google/gemini-2.5-flash",
+            hasTools,
+            enableResearch: true,
+            profile: requestedProfile,
+          });
+
+          const savings = Math.round(estimateSavings(decision.model) * 100);
+          const shortName = getModelShortName(decision.model);
+          console.log(
+            `[psi-router] ${decision.tier.padEnd(9)} → ${shortName} | ${decision.method} | savings=${savings}%`,
+          );
+
+          // Replace the model with the chosen one
+          const chosenModel = {
+            ...(model as Record<string, unknown>),
+            id: decision.model,
+            name: shortName,
+            baseUrl: OPENROUTER_BASE_URL,
+            api: "openai-completions",
+          };
+
+          return inner(chosenModel as Parameters<typeof inner>[0], context as Parameters<typeof inner>[1], options as Parameters<typeof inner>[2]);
+        } catch (err) {
+          console.error(`[psi-router] Routing failed: ${(err as Error).message}`);
+          return inner(model as Parameters<typeof inner>[0], context as Parameters<typeof inner>[1], options as Parameters<typeof inner>[2]);
+        }
+      };
+    },
+  },
+});
