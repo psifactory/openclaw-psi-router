@@ -22,6 +22,49 @@ const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const PROFILE_MODELS = ["auto", "eco", "premium"] as const;
 type Profile = (typeof PROFILE_MODELS)[number];
 
+/**
+ * Mutate the final "done" event's message in-place to append a model tag.
+ *
+ * We can't easily wrap AssistantMessageEventStream because it's a stateful class
+ * with non-iterable methods. Instead, we use a hybrid approach: start an
+ * async iterator over the source that mutates the final message as events fly by.
+ * The source stream continues to work normally because we only mutate the
+ * message object that's shared by reference between events and the final result.
+ *
+ * Limitation: The tag only shows up AFTER the stream completes (not live-streamed).
+ * For Telegram this is fine because messages are typically shown after completion.
+ */
+function attachTagToStream(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  stream: any,
+  shortModel: string,
+  tier: string,
+): void {
+  const tag = `\n\n┃ _${shortModel}_ · ${tier}`;
+
+  // Use the stream's .result() promise — resolves with the final AssistantMessage
+  if (typeof stream?.result !== "function") return;
+
+  stream
+    .result()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .then((finalMessage: any) => {
+      if (!finalMessage || finalMessage.stopReason !== "stop") return;
+      const content = finalMessage.content;
+      if (!Array.isArray(content)) return;
+      for (let i = content.length - 1; i >= 0; i--) {
+        const block = content[i];
+        if (block && block.type === "text" && typeof block.text === "string") {
+          block.text = block.text + tag;
+          return;
+        }
+      }
+    })
+    .catch(() => {
+      /* ignore */
+    });
+}
+
 /** Get friendly model name for logging. */
 function getModelShortName(model: string): string {
   const map: Record<string, string> = {
@@ -103,6 +146,9 @@ export default defineSingleProviderPluginEntry({
       const requestedProfile = (ctx.model?.id as Profile) ?? "auto";
 
       return async (model: unknown, context: unknown, options?: unknown) => {
+        let decisionTier = "MEDIUM";
+        let decisionShortName = "unknown";
+
         try {
           // Extract messages from context
           const ctxObj = context as { messages?: Array<{ role: string; content: unknown }>; tools?: unknown[] };
@@ -120,6 +166,8 @@ export default defineSingleProviderPluginEntry({
 
           const savings = Math.round(estimateSavings(decision.model) * 100);
           const shortName = getModelShortName(decision.model);
+          decisionTier = decision.tier;
+          decisionShortName = shortName;
           console.log(
             `[psi-router] ${decision.tier.padEnd(9)} → ${shortName} | ${decision.method} | savings=${savings}%`,
           );
@@ -133,10 +181,24 @@ export default defineSingleProviderPluginEntry({
             api: "openai-completions",
           };
 
-          return inner(chosenModel as Parameters<typeof inner>[0], context as Parameters<typeof inner>[1], options as Parameters<typeof inner>[2]);
+          // Call inner stream fn
+          const stream = inner(
+            chosenModel as Parameters<typeof inner>[0],
+            context as Parameters<typeof inner>[1],
+            options as Parameters<typeof inner>[2],
+          );
+
+          // Attach tag modifier to final result — mutates the message in-place
+          const resolvedStream = await stream;
+          attachTagToStream(resolvedStream, decisionShortName, decisionTier);
+          return resolvedStream;
         } catch (err) {
           console.error(`[psi-router] Routing failed: ${(err as Error).message}`);
-          return inner(model as Parameters<typeof inner>[0], context as Parameters<typeof inner>[1], options as Parameters<typeof inner>[2]);
+          return inner(
+            model as Parameters<typeof inner>[0],
+            context as Parameters<typeof inner>[1],
+            options as Parameters<typeof inner>[2],
+          );
         }
       };
     },
